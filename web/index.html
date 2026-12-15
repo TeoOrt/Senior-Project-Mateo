@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EP Electric EV2G Controller</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      padding: 24px 16px;
+    }
+    .container { max-width: 720px; margin: 0 auto; }
+    header {
+      background: #1d4ed8;
+      border-radius: 14px;
+      padding: 24px;
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    header h1 { font-size: 28px; margin-bottom: 6px; }
+    header p { opacity: 0.9; font-size: 14px; }
+    .mode-badge {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      background: #15803d;
+    }
+    .mode-badge.shed { background: #b45309; }
+    .mode-badge.fault { background: #b91c1c; }
+    .card {
+      background: #1e293b;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .card h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 14px; }
+    .battery-readout { font-size: 36px; font-weight: 700; margin-bottom: 6px; }
+    .battery-meta { font-size: 14px; color: #cbd5e1; }
+    .warning { color: #f87171; font-weight: 600; margin-top: 8px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 16px 18px;
+      font-size: 16px;
+      font-weight: 600;
+      color: #ffffff;
+      background: #334155;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.05s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button.active { background: #ea580c; }
+    button.refresh { background: #2563eb; }
+    button.danger { background: #dc2626; width: 100%; margin-top: 12px; }
+    button.warn-btn { background: #d97706; width: 100%; margin-top: 10px; }
+    .events-list {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #cbd5e1;
+      max-height: 160px;
+      overflow-y: auto;
+      list-style: none;
+    }
+    .events-list li { padding: 4px 0; border-bottom: 1px solid #334155; }
+    .status-bar { font-size: 13px; color: #94a3b8; text-align: center; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>EP Electric EV2G</h1>
+      <p>Vehicle-to-Grid Relay, Safety Interlock &amp; Battery Monitor</p>
+      <div class="mode-badge" id="modeBadge">MODE: --</div>
+    </header>
+
+    <section class="card">
+      <h2>Battery Telemetry</h2>
+      <div class="battery-readout" id="batteryPct">--%</div>
+      <div class="battery-meta" id="batteryMeta">Waiting for ESP32 reading...</div>
+      <div class="warning" id="batteryWarn" hidden>Low Power — House Load Shedding Active</div>
+    </section>
+
+    <section class="card">
+      <h2>Relay Controls</h2>
+      <div class="grid">
+        <button id="btnGrid" type="button">Grid / Charge: --</button>
+        <button id="btnHouse1" type="button">House 1 Grid: --</button>
+        <button id="btnHouse2" type="button">House 2 Grid: --</button>
+        <button id="btnRefresh" class="refresh" type="button">Refresh Telemetry</button>
+      </div>
+      <button id="btnStop" class="danger" type="button">All Relays OFF (Safe Stop)</button>
+      <button id="btnClearFault" class="warn-btn" type="button" hidden>Clear Latched Fault</button>
+    </section>
+
+    <section class="card">
+      <h2>Recent Controller Events</h2>
+      <ul class="events-list" id="eventsList">
+        <li>Loading events...</li>
+      </ul>
+    </section>
+
+    <div class="status-bar" id="statusBar">Connecting...</div>
+  </div>
+
+  <script>
+    const els = {
+      mode: document.getElementById("modeBadge"),
+      pct: document.getElementById("batteryPct"),
+      meta: document.getElementById("batteryMeta"),
+      warn: document.getElementById("batteryWarn"),
+      grid: document.getElementById("btnGrid"),
+      house1: document.getElementById("btnHouse1"),
+      house2: document.getElementById("btnHouse2"),
+      refresh: document.getElementById("btnRefresh"),
+      stop: document.getElementById("btnStop"),
+      clearFault: document.getElementById("btnClearFault"),
+      events: document.getElementById("eventsList"),
+      status: document.getElementById("statusBar"),
+    };
+
+    function renderState(state) {
+      const mode = state.mode || "NORMAL";
+      els.mode.textContent = "MODE: " + mode;
+      els.mode.className = "mode-badge" +
+        (mode === "LOW_BATTERY_SHED" ? " shed" : "") +
+        (mode === "FAULT_SAFE_OFF" ? " fault" : "");
+      els.clearFault.hidden = (mode !== "FAULT_SAFE_OFF");
+
+      const b = state.battery;
+      els.pct.textContent = b.percent + "%";
+      els.meta.textContent = b.millivolts + " mV instant / " + b.filteredMillivolts + " mV filtered (ADC " + b.raw + ")";
+      els.warn.hidden = !b.lowPower && mode !== "LOW_BATTERY_SHED";
+
+      const r = state.relays;
+      els.grid.textContent = r.gridCharge ? "Charging Battery (ON)" : "Powering Grid (OFF)";
+      els.grid.classList.toggle("active", r.gridCharge);
+
+      els.house1.textContent = r.house1 ? "House 1 Grid: ON" : "House 1 Grid: OFF";
+      els.house1.classList.toggle("active", r.house1);
+
+      els.house2.textContent = r.house2 ? "House 2 Grid: ON" : "House 2 Grid: OFF";
+      els.house2.classList.toggle("active", r.house2);
+
+      els.status.textContent = "Synced at " + new Date().toLocaleTimeString();
+    }
+
+    async function refreshEvents() {
+      try {
+        const res = await fetch("/api/events");
+        if (!res.ok) return;
+        const data = await res.json();
+        els.events.innerHTML = "";
+        const list = (data.events || []).slice().reverse();
+        if (list.length === 0) {
+          const li = document.createElement("li");
+          li.textContent = "No events yet";
+          els.events.appendChild(li);
+          return;
+        }
+        list.forEach((evt) => {
+          const li = document.createElement("li");
+          li.textContent = "#" + evt.seq + " " + evt.type + " (code=" + evt.code + ", val=" + evt.value + ")";
+          els.events.appendChild(li);
+        });
+      } catch (_) {}
+    }
+
+    async function callApi(method, path) {
+      try {
+        els.status.textContent = "Sending " + method + " " + path + "...";
+        const res = await fetch(path, { method });
+        const data = await res.json();
+        if (!res.ok) {
+          els.status.textContent = "Blocked (" + res.status + "): " + (data.error || "request failed");
+          await refreshEvents();
+          return;
+        }
+        renderState(data);
+        await refreshEvents();
+      } catch (err) {
+        els.status.textContent = "Request failed: " + err.message;
+      }
+    }
+
+    els.grid.addEventListener("click", () => callApi("POST", "/api/relay/grid"));
+    els.house1.addEventListener("click", () => callApi("POST", "/api/relay/house1"));
+    els.house2.addEventListener("click", () => callApi("POST", "/api/relay/house2"));
+    els.refresh.addEventListener("click", () => callApi("GET", "/api/state"));
+    els.stop.addEventListener("click", () => callApi("POST", "/api/emergency-off"));
+    els.clearFault.addEventListener("click", () => callApi("POST", "/api/clear-fault"));
+
+    callApi("GET", "/api/state");
+  </script>
+</body>
+</html>

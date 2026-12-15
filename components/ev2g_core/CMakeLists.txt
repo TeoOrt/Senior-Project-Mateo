@@ -1,0 +1,10 @@
+idf_component_register(
+    SRCS
+        "src/ev2g_battery.c"
+        "src/ev2g_events.c"
+        "src/ev2g_telemetry.c"
+        "src/ev2g_relays.c"
+        "src/ev2g_http.c"
+    INCLUDE_DIRS
+        "include"
+)

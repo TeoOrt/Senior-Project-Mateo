@@ -1,2 +1,22 @@
-idf_component_register(SRCS "SeniorProject.c"
-                    INCLUDE_DIRS ".")
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "esp32_hal.c"
+        "wifi_ap.c"
+        "http_server.c"
+        "telemetry_task.c"
+    INCLUDE_DIRS
+        "."
+    PRIV_REQUIRES
+        ev2g_core
+        driver
+        esp_adc
+        esp_event
+        esp_http_server
+        esp_netif
+        esp_system
+        esp_wifi
+        nvs_flash
+    EMBED_TXTFILES
+        "../web/index.html"
+)

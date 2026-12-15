@@ -1,0 +1,22 @@
+# Build outputs (never commit compiled firmware or object files)
+build/
+test_build/
+*.o
+*.obj
+*.a
+*.elf
+*.bin
+*.map
+*.exe
+*.out
+
+# ESP-IDF generated / local state
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/ipch/
+*.swp

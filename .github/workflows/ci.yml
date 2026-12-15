@@ -1,0 +1,44 @@
+name: EV2G CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  host-tests-and-guardrails:
+    name: Host C11 Tests (ASan/UBSan), Simulator Build & Anti-Slop Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run anti-slop and HAL boundary checks
+        run: bash .claude/hooks/anti-slop.sh --all
+
+      - name: Build and run host unit tests under ASan + UBSan
+        run: make test-host
+
+      - name: Verify host simulator compiles cleanly
+        run: |
+          mkdir -p test_build
+          cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow \
+            -Icomponents/ev2g_core/include -Itest \
+            components/ev2g_core/src/ev2g_battery.c \
+            components/ev2g_core/src/ev2g_events.c \
+            components/ev2g_core/src/ev2g_telemetry.c \
+            components/ev2g_core/src/ev2g_relays.c \
+            components/ev2g_core/src/ev2g_http.c \
+            test/fake_hal.c sim/ev2g_sim.c -o test_build/ev2g_sim
+
+  esp32-firmware-build:
+    name: ESP-IDF v5.3 ESP32 Firmware Build
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ESP32 firmware
+        run: |
+          idf.py set-target esp32
+          idf.py build
