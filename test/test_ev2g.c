@@ -3,10 +3,12 @@
 #include <string.h>
 
 #include "ev2g_battery.h"
+#include "ev2g_ble_proto.h"
 #include "ev2g_events.h"
 #include "ev2g_http.h"
 #include "ev2g_relays.h"
 #include "ev2g_telemetry.h"
+#include "ev2g_transport.h"
 #include "fake_hal.h"
 
 static void test_battery_thresholds_no_boundary_fallthrough(void)
@@ -242,6 +244,92 @@ static void test_http_parser_and_routes(void)
     assert(resp.status_code == 404U);
 }
 
+static void test_transport_lock_wifi_shuts_down_ble(void)
+{
+    fake_hal_state_t hw;
+    ev2g_hal_t hal;
+    fake_hal_init(&hw, &hal);
+    hw.adc_raw[EV2G_ADC_BATTERY] = 3100U;
+
+    fake_transport_state_t tr_hw;
+    ev2g_transport_hal_t tr_hal;
+    fake_transport_hal_init(&tr_hw, &tr_hal);
+
+    ev2g_controller_t ctrl;
+    ev2g_transport_manager_t mgr;
+    assert(ev2g_controller_init(&ctrl, &hal) == EV2G_OK);
+    assert(ev2g_transport_init(&mgr, &tr_hal, &ctrl.events) == EV2G_OK);
+    ev2g_controller_attach_transport(&ctrl, &mgr);
+
+    /* Startup selection: both Wi-Fi and BLE listening */
+    assert(mgr.state == EV2G_TRANSPORT_SELECTING);
+    assert(tr_hw.wifi_running == true);
+    assert(tr_hw.ble_running == true);
+
+    /* First HTTP request over Wi-Fi locks to WIFI and stops BLE radio */
+    char body[512];
+    ev2g_http_response_t resp;
+    assert(ev2g_http_handle_route(&ctrl, "GET", "/api/state", body, sizeof(body), &resp) == EV2G_OK);
+    assert(resp.status_code == 200U);
+    assert(mgr.state == EV2G_TRANSPORT_LOCKED);
+    assert(mgr.active == EV2G_TRANSPORT_WIFI);
+    assert(tr_hw.wifi_running == true);
+    assert(tr_hw.ble_running == false);
+    assert(tr_hw.ble_stop_count == 1U);
+    assert(strstr(body, "\"active\":\"WIFI\"") != NULL);
+
+    /* BLE commands are now rejected */
+    size_t ble_len = 0U;
+    assert(ev2g_ble_handle_command(&ctrl, "HOUSE1", 6U, body, sizeof(body), &ble_len) == EV2G_ERR_TRANSPORT_LOCKED);
+    assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == false);
+}
+
+static void test_transport_lock_ble_shuts_down_wifi_and_runs_commands(void)
+{
+    fake_hal_state_t hw;
+    ev2g_hal_t hal;
+    fake_hal_init(&hw, &hal);
+    hw.adc_raw[EV2G_ADC_BATTERY] = 3100U;
+
+    fake_transport_state_t tr_hw;
+    ev2g_transport_hal_t tr_hal;
+    fake_transport_hal_init(&tr_hw, &tr_hal);
+
+    ev2g_controller_t ctrl;
+    ev2g_transport_manager_t mgr;
+    assert(ev2g_controller_init(&ctrl, &hal) == EV2G_OK);
+    assert(ev2g_transport_init(&mgr, &tr_hal, &ctrl.events) == EV2G_OK);
+    ev2g_controller_attach_transport(&ctrl, &mgr);
+
+    /* First BLE command locks to BLE and powers down Wi-Fi */
+    char resp_buf[512];
+    size_t resp_len = 0U;
+    assert(ev2g_ble_handle_command(&ctrl, "  house1 \n", 10U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
+    assert(mgr.state == EV2G_TRANSPORT_LOCKED);
+    assert(mgr.active == EV2G_TRANSPORT_BLE);
+    assert(tr_hw.ble_running == true);
+    assert(tr_hw.wifi_running == false);
+    assert(tr_hw.wifi_stop_count == 1U);
+    assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == true);
+    assert(strstr(resp_buf, "\"active\":\"BLE\"") != NULL);
+
+    /* Subsequent HTTP requests over Wi-Fi are blocked with 403 Forbidden */
+    ev2g_http_response_t http_resp;
+    assert(ev2g_http_handle_route(&ctrl, "POST", "/api/relay/house2", resp_buf, sizeof(resp_buf), &http_resp) == EV2G_OK);
+    assert(http_resp.status_code == 403U);
+    assert(hw.relay_pins[EV2G_RELAY_HOUSE_2] == false);
+
+    /* Safety interlocks still protect BLE commands during low battery */
+    hw.adc_raw[EV2G_ADC_BATTERY] = 1200U; /* ~967 mV */
+    for (unsigned i = 0U; i < EV2G_FILTER_WINDOW; ++i) {
+        assert(ev2g_controller_poll_telemetry(&ctrl) == EV2G_OK);
+    }
+    assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == false);
+    assert(ev2g_ble_handle_command(&ctrl, "HOUSE1", 6U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_ERR_SAFETY_INTERLOCK);
+    assert(ev2g_ble_handle_command(&ctrl, "GRID", 4U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
+    assert(hw.relay_pins[EV2G_RELAY_GRID_CHARGE] == true);
+}
+
 int main(void)
 {
     test_battery_thresholds_no_boundary_fallthrough();
@@ -251,6 +339,8 @@ int main(void)
     test_consecutive_adc_faults_latch_safe_off();
     test_event_ring_buffer_wraparound_and_api();
     test_http_parser_and_routes();
+    test_transport_lock_wifi_shuts_down_ble();
+    test_transport_lock_ble_shuts_down_wifi_and_runs_commands();
     printf("All EV2G host tests passed!\n");
     return 0;
 }

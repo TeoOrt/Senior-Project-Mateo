@@ -13,4 +13,9 @@
  */
 esp_err_t ev2g_http_server_start(ev2g_controller_t *controller, SemaphoreHandle_t lock);
 
+/**
+ * Stop the ESP-IDF HTTP server cleanly when Wi-Fi is powered down.
+ */
+esp_err_t ev2g_http_server_stop(void);
+
 #endif /* EV2G_HTTP_SERVER_H */

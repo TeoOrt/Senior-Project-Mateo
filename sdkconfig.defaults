@@ -1,0 +1,4 @@
+# Enable Apache NimBLE BLE stack + Wi-Fi/BLE 2.4 GHz coexistence during startup selection
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y

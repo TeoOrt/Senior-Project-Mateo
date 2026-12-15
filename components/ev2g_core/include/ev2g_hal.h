@@ -14,6 +14,7 @@ typedef enum {
     EV2G_ERR_HAL = -2,
     EV2G_ERR_BUFFER_TOO_SMALL = -3,
     EV2G_ERR_SAFETY_INTERLOCK = -4,
+    EV2G_ERR_TRANSPORT_LOCKED = -5,
 } ev2g_status_t;
 
 typedef enum {

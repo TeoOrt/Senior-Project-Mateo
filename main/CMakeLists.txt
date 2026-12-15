@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "ble_gatt.c"
         "esp32_hal.c"
         "wifi_ap.c"
         "http_server.c"
@@ -9,6 +10,7 @@ idf_component_register(
         "."
     PRIV_REQUIRES
         ev2g_core
+        bt
         driver
         esp_adc
         esp_event

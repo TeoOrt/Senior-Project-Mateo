@@ -43,6 +43,7 @@ ev2g_status_t ev2g_controller_init(ev2g_controller_t *ctrl, const ev2g_hal_t *ha
     }
 
     ctrl->hal = hal;
+    ctrl->transport = NULL;
     ctrl->initialized = false;
     ev2g_telemetry_init(&ctrl->telemetry);
     ev2g_event_log_init(&ctrl->events);
@@ -187,4 +188,14 @@ ev2g_status_t ev2g_controller_clear_fault(ev2g_controller_t *ctrl)
         ev2g_event_log_push(&ctrl->events, EV2G_EVT_MODE_CHANGED, (uint32_t)ctrl->telemetry.mode, ctrl->telemetry.filtered_mv);
     }
     return EV2G_OK;
+}
+
+void ev2g_controller_attach_transport(
+    ev2g_controller_t *ctrl,
+    ev2g_transport_manager_t *transport
+)
+{
+    if (ctrl != NULL) {
+        ctrl->transport = transport;
+    }
 }

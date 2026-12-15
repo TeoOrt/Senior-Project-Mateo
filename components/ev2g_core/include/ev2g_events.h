@@ -18,6 +18,9 @@ typedef enum {
     EV2G_EVT_EMERGENCY_OFF = 4,
     EV2G_EVT_HAL_FAULT = 5,
     EV2G_EVT_INTERLOCK_BLOCKED = 6,
+    EV2G_EVT_TRANSPORT_SELECTING = 7,
+    EV2G_EVT_TRANSPORT_LOCKED = 8,
+    EV2G_EVT_TRANSPORT_REJECTED = 9,
 } ev2g_event_type_t;
 
 typedef struct {

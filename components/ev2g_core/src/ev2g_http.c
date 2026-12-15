@@ -50,14 +50,23 @@ static ev2g_status_t write_state_json(
     uint32_t filtered_mv = (ctrl->telemetry.sample_count > 0U)
                                ? ctrl->telemetry.filtered_mv
                                : bat.millivolts;
+    const char *tr_state = (ctrl->transport != NULL)
+                               ? ev2g_transport_state_name(ctrl->transport->state)
+                               : "UNMANAGED";
+    const char *tr_active = (ctrl->transport != NULL)
+                                ? ev2g_transport_id_name(ctrl->transport->active)
+                                : "WIFI";
 
     int written = snprintf(
         body_buf,
         body_buf_size,
         "{\"mode\":\"%s\","
+        "\"transport\":{\"state\":\"%s\",\"active\":\"%s\"},"
         "\"relays\":{\"gridCharge\":%s,\"house1\":%s,\"house2\":%s},"
         "\"battery\":{\"raw\":%u,\"millivolts\":%lu,\"filteredMillivolts\":%lu,\"percent\":%u,\"lowPower\":%s}}",
         ev2g_system_mode_name(ctrl->telemetry.mode),
+        tr_state,
+        tr_active,
         ctrl->relay_state[EV2G_RELAY_GRID_CHARGE] ? "true" : "false",
         ctrl->relay_state[EV2G_RELAY_HOUSE_1] ? "true" : "false",
         ctrl->relay_state[EV2G_RELAY_HOUSE_2] ? "true" : "false",
@@ -207,9 +216,44 @@ ev2g_status_t ev2g_http_handle_route(
     ev2g_http_response_t *out_resp
 )
 {
+    return ev2g_http_handle_route_for_transport(
+        ctrl,
+        EV2G_TRANSPORT_WIFI,
+        method,
+        path,
+        body_buf,
+        body_buf_size,
+        out_resp
+    );
+}
+
+ev2g_status_t ev2g_http_handle_route_for_transport(
+    ev2g_controller_t *ctrl,
+    ev2g_transport_id_t transport,
+    const char *method,
+    const char *path,
+    char *body_buf,
+    size_t body_buf_size,
+    ev2g_http_response_t *out_resp
+)
+{
     if (ctrl == NULL || !ctrl->initialized || method == NULL || path == NULL ||
         body_buf == NULL || body_buf_size == 0U || out_resp == NULL) {
         return EV2G_ERR_INVALID_ARG;
+    }
+
+    if (ctrl->transport != NULL) {
+        ev2g_status_t tr_st = ev2g_transport_claim(ctrl->transport, transport);
+        if (tr_st == EV2G_ERR_TRANSPORT_LOCKED) {
+            return write_text_response(
+                403U,
+                EV2G_CONTENT_JSON,
+                "{\"error\":\"transport_locked\"}",
+                body_buf,
+                body_buf_size,
+                out_resp
+            );
+        }
     }
 
     bool is_get = (strcmp(method, "GET") == 0);

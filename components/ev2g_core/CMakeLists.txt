@@ -3,8 +3,10 @@ idf_component_register(
         "src/ev2g_battery.c"
         "src/ev2g_events.c"
         "src/ev2g_telemetry.c"
+        "src/ev2g_transport.c"
         "src/ev2g_relays.c"
         "src/ev2g_http.c"
+        "src/ev2g_ble_proto.c"
     INCLUDE_DIRS
         "include"
 )

@@ -58,6 +58,12 @@ const char *ev2g_event_type_name(ev2g_event_type_t type)
             return "HAL_FAULT";
         case EV2G_EVT_INTERLOCK_BLOCKED:
             return "INTERLOCK_BLOCKED";
+        case EV2G_EVT_TRANSPORT_SELECTING:
+            return "TRANSPORT_SELECTING";
+        case EV2G_EVT_TRANSPORT_LOCKED:
+            return "TRANSPORT_LOCKED";
+        case EV2G_EVT_TRANSPORT_REJECTED:
+            return "TRANSPORT_REJECTED";
         default:
             return "NONE";
     }

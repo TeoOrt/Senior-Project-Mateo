@@ -26,4 +26,10 @@ menu "EV2G Configuration"
         help
             Maximum number of concurrent stations allowed on the SoftAP.
 
+    config EV2G_BLE_DEVICE_NAME
+        string "BLE Advertised Device Name"
+        default "EP-Electric-EV2G"
+        help
+            Bluetooth Low Energy GAP device name advertised during startup selection and when locked to BLE.
+
 endmenu

@@ -80,6 +80,7 @@
       <h1>EP Electric EV2G</h1>
       <p>Vehicle-to-Grid Relay, Safety Interlock &amp; Battery Monitor</p>
       <div class="mode-badge" id="modeBadge">MODE: --</div>
+      <div class="mode-badge" id="transportBadge" style="background:#0284c7;margin-left:8px;">TRANSPORT: --</div>
     </header>
 
     <section class="card">
@@ -114,6 +115,7 @@
   <script>
     const els = {
       mode: document.getElementById("modeBadge"),
+      transport: document.getElementById("transportBadge"),
       pct: document.getElementById("batteryPct"),
       meta: document.getElementById("batteryMeta"),
       warn: document.getElementById("batteryWarn"),
@@ -134,6 +136,10 @@
         (mode === "LOW_BATTERY_SHED" ? " shed" : "") +
         (mode === "FAULT_SAFE_OFF" ? " fault" : "");
       els.clearFault.hidden = (mode !== "FAULT_SAFE_OFF");
+
+      if (state.transport) {
+        els.transport.textContent = "TRANSPORT: " + state.transport.active + " (" + state.transport.state + ")";
+      }
 
       const b = state.battery;
       els.pct.textContent = b.percent + "%";

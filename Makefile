@@ -7,8 +7,10 @@ CORE_SRCS := \
 	components/ev2g_core/src/ev2g_battery.c \
 	components/ev2g_core/src/ev2g_events.c \
 	components/ev2g_core/src/ev2g_telemetry.c \
+	components/ev2g_core/src/ev2g_transport.c \
 	components/ev2g_core/src/ev2g_relays.c \
-	components/ev2g_core/src/ev2g_http.c
+	components/ev2g_core/src/ev2g_http.c \
+	components/ev2g_core/src/ev2g_ble_proto.c
 
 TEST_SRCS := \
 	test/fake_hal.c \

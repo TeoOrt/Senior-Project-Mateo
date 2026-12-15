@@ -21,8 +21,10 @@
 #include <unistd.h>
 
 #include "ev2g_battery.h"
+#include "ev2g_ble_proto.h"
 #include "ev2g_http.h"
 #include "ev2g_relays.h"
+#include "ev2g_transport.h"
 #include "fake_hal.h"
 
 #define SIM_PORT 8080
@@ -92,12 +94,19 @@ int main(void)
     fake_hal_init(&hw, &hal);
     hw.adc_raw[EV2G_ADC_BATTERY] = 3100U; /* ~2498 mV -> 90% */
 
+    fake_transport_state_t tr_hw;
+    ev2g_transport_hal_t tr_hal;
+    fake_transport_hal_init(&tr_hw, &tr_hal);
+
     ev2g_controller_t ctrl;
-    if (ev2g_controller_init(&ctrl, &hal) != EV2G_OK) {
-        fprintf(stderr, "Controller init failed\n");
+    ev2g_transport_manager_t tr_mgr;
+    if (ev2g_controller_init(&ctrl, &hal) != EV2G_OK ||
+        ev2g_transport_init(&tr_mgr, &tr_hal, &ctrl.events) != EV2G_OK) {
+        fprintf(stderr, "Controller or transport init failed\n");
         free(html);
         return 1;
     }
+    ev2g_controller_attach_transport(&ctrl, &tr_mgr);
     (void)ev2g_controller_poll_telemetry(&ctrl);
 
     int srv = socket(AF_INET, SOCK_STREAM, 0);
@@ -156,6 +165,16 @@ int main(void)
                     hw.fail_next_adc_read = true;
                     (void)ev2g_controller_poll_telemetry(&ctrl);
                     (void)ev2g_http_handle_route(&ctrl, "GET", "/api/state", body, sizeof(body), &resp);
+                } else if (strcmp(method, "POST") == 0 && strncmp(path, "/sim/ble/", 9U) == 0) {
+                    const char *ble_cmd = path + 9U;
+                    size_t out_len = 0U;
+                    ev2g_status_t bst = ev2g_ble_handle_command(&ctrl, ble_cmd, strlen(ble_cmd), body, sizeof(body), &out_len);
+                    resp.content_kind = EV2G_CONTENT_JSON;
+                    resp.body_len = out_len;
+                    resp.status_code = (bst == EV2G_OK) ? 200U
+                                     : (bst == EV2G_ERR_TRANSPORT_LOCKED) ? 403U
+                                     : (bst == EV2G_ERR_SAFETY_INTERLOCK) ? 409U
+                                                                          : 400U;
                 } else {
                     (void)ev2g_http_handle_route(&ctrl, method, path, body, sizeof(body), &resp);
                 }

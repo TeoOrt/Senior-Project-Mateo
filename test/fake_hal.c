@@ -49,6 +49,44 @@ static void fake_log_info(void *ctx, const char *message)
     (void)message;
 }
 
+static ev2g_status_t fake_transport_start(void *ctx, ev2g_transport_id_t transport)
+{
+    fake_transport_state_t *st = (fake_transport_state_t *)ctx;
+    if (st == NULL) {
+        return EV2G_ERR_INVALID_ARG;
+    }
+    if (transport == EV2G_TRANSPORT_WIFI) {
+        st->wifi_running = true;
+        st->wifi_start_count++;
+        return EV2G_OK;
+    }
+    if (transport == EV2G_TRANSPORT_BLE) {
+        st->ble_running = true;
+        st->ble_start_count++;
+        return EV2G_OK;
+    }
+    return EV2G_ERR_INVALID_ARG;
+}
+
+static ev2g_status_t fake_transport_stop(void *ctx, ev2g_transport_id_t transport)
+{
+    fake_transport_state_t *st = (fake_transport_state_t *)ctx;
+    if (st == NULL) {
+        return EV2G_ERR_INVALID_ARG;
+    }
+    if (transport == EV2G_TRANSPORT_WIFI) {
+        st->wifi_running = false;
+        st->wifi_stop_count++;
+        return EV2G_OK;
+    }
+    if (transport == EV2G_TRANSPORT_BLE) {
+        st->ble_running = false;
+        st->ble_stop_count++;
+        return EV2G_OK;
+    }
+    return EV2G_ERR_INVALID_ARG;
+}
+
 void fake_hal_init(fake_hal_state_t *state, ev2g_hal_t *out_hal)
 {
     memset(state, 0, sizeof(*state));
@@ -57,4 +95,12 @@ void fake_hal_init(fake_hal_state_t *state, ev2g_hal_t *out_hal)
     out_hal->set_status_led = fake_set_status_led;
     out_hal->read_adc_raw = fake_read_adc_raw;
     out_hal->log_info = fake_log_info;
+}
+
+void fake_transport_hal_init(fake_transport_state_t *state, ev2g_transport_hal_t *out_hal)
+{
+    memset(state, 0, sizeof(*state));
+    out_hal->ctx = state;
+    out_hal->start = fake_transport_start;
+    out_hal->stop = fake_transport_stop;
 }

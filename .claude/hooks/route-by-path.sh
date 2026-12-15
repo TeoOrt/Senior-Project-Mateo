@@ -22,6 +22,12 @@ require_skill() {
 }
 
 case "$file_path" in
+  *ble_gatt.*|*wifi_ap.*|*ev2g_transport.*|*ev2g_ble_proto.*)
+    require_skill ".claude/skills/transport-protocol/SKILL.md"
+    ;;
+esac
+
+case "$file_path" in
   *main/*)
     require_skill ".claude/skills/hardware-hal/SKILL.md"
     ;;

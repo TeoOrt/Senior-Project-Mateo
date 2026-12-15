@@ -26,8 +26,10 @@ jobs:
             components/ev2g_core/src/ev2g_battery.c \
             components/ev2g_core/src/ev2g_events.c \
             components/ev2g_core/src/ev2g_telemetry.c \
+            components/ev2g_core/src/ev2g_transport.c \
             components/ev2g_core/src/ev2g_relays.c \
             components/ev2g_core/src/ev2g_http.c \
+            components/ev2g_core/src/ev2g_ble_proto.c \
             test/fake_hal.c sim/ev2g_sim.c -o test_build/ev2g_sim
 
   esp32-firmware-build:

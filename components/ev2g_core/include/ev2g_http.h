@@ -53,6 +53,20 @@ ev2g_status_t ev2g_http_handle_route(
 );
 
 /**
+ * Same as ev2g_http_handle_route, tagging the caller's transport so the
+ * transport arbiter locks or rejects cross-transport requests deterministically.
+ */
+ev2g_status_t ev2g_http_handle_route_for_transport(
+    ev2g_controller_t *ctrl,
+    ev2g_transport_id_t transport,
+    const char *method,
+    const char *path,
+    char *body_buf,
+    size_t body_buf_size,
+    ev2g_http_response_t *out_resp
+);
+
+/**
  * Parse the request line of a raw HTTP request buffer safely (no out-of-bounds
  * reads on truncated inputs) and extract method and path as NUL-terminated
  * strings.

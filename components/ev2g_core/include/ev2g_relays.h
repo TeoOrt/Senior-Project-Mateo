@@ -6,6 +6,7 @@
 #include "ev2g_events.h"
 #include "ev2g_hal.h"
 #include "ev2g_telemetry.h"
+#include "ev2g_transport.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,8 +17,18 @@ typedef struct {
     bool relay_state[EV2G_RELAY_COUNT];
     ev2g_telemetry_t telemetry;
     ev2g_event_log_t events;
+    ev2g_transport_manager_t *transport;
     bool initialized;
 } ev2g_controller_t;
+
+/**
+ * Attach a transport arbiter (Wi-Fi / BLE selection and lock-in) to the
+ * controller.
+ */
+void ev2g_controller_attach_transport(
+    ev2g_controller_t *ctrl,
+    ev2g_transport_manager_t *transport
+);
 
 /**
  * Initialize the relay controller, telemetry filter, and event log, and drive

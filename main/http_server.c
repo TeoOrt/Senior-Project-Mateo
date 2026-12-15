@@ -17,6 +17,7 @@ typedef struct {
 } server_ctx_t;
 
 static server_ctx_t s_ctx = {0};
+static httpd_handle_t s_server = NULL;
 
 static const char *method_name(int method)
 {
@@ -61,7 +62,9 @@ static esp_err_t dispatch_handler(httpd_req_t *req)
         return httpd_resp_send(req, (const char *)index_html_start, (ssize_t)html_len);
     }
 
-    if (resp.status_code == 404U) {
+    if (resp.status_code == 403U) {
+        httpd_resp_set_status(req, "403 Forbidden");
+    } else if (resp.status_code == 404U) {
         httpd_resp_set_status(req, "404 Not Found");
     } else if (resp.status_code == 409U) {
         httpd_resp_set_status(req, "409 Conflict");
@@ -87,12 +90,16 @@ esp_err_t ev2g_http_server_start(ev2g_controller_t *controller, SemaphoreHandle_
     s_ctx.controller = controller;
     s_ctx.lock = lock;
 
+    if (s_server != NULL) {
+        return ESP_OK;
+    }
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 16;
 
-    httpd_handle_t server = NULL;
-    esp_err_t err = httpd_start(&server, &config);
+    esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
+        s_server = NULL;
         return err;
     }
 
@@ -112,7 +119,7 @@ esp_err_t ev2g_http_server_start(ev2g_controller_t *controller, SemaphoreHandle_
     };
 
     for (size_t i = 0; i < (sizeof(routes) / sizeof(routes[0])); ++i) {
-        err = httpd_register_uri_handler(server, &routes[i]);
+        err = httpd_register_uri_handler(s_server, &routes[i]);
         if (err != ESP_OK) {
             return err;
         }
@@ -120,4 +127,14 @@ esp_err_t ev2g_http_server_start(ev2g_controller_t *controller, SemaphoreHandle_
 
     ESP_LOGI(TAG, "HTTP server listening on port %d", config.server_port);
     return ESP_OK;
+}
+
+esp_err_t ev2g_http_server_stop(void)
+{
+    if (s_server == NULL) {
+        return ESP_OK;
+    }
+    esp_err_t err = httpd_stop(s_server);
+    s_server = NULL;
+    return err;
 }

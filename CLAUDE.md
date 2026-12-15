@@ -10,6 +10,7 @@
 - Never touch `GPIO.out` directly; always go through `ev2g_hal_t` / `driver/gpio.h`.
 - All relay pins (`GPIO 5, 18, 19`) and status LED (`GPIO 2`) MUST boot into a safe `LOW` (OFF) state.
 - Never use `ADC2` channels while Wi-Fi SoftAP is active (keep sensors on `ADC1`).
+- At boot, both Wi-Fi and BLE listen (`SELECTING`); first client locks the active protocol via `ev2g_transport_claim()` and powers down the unused radio.
 - Never use `sprintf`, `strcpy`, or unbounded request parsing; always use `snprintf` with exact length checks.
 
 ## Verification Commands
