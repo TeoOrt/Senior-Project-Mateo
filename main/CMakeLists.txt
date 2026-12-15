@@ -8,6 +8,7 @@ idf_component_register(
     PRIV_REQUIRES
         ev2g_core
         ev2g_protocol
+        ev2g_rt
         ev2g_transport_wifi
         ev2g_transport_ble
         driver

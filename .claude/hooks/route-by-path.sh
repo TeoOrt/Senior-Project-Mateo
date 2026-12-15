@@ -22,6 +22,9 @@ require_skill() {
 }
 
 case "$file_path" in
+  *lib/ev2g_rt/*|*telemetry_task.*)
+    require_skill "lib/ev2g_rt/.claude/skills/threading-actor/SKILL.md"
+    ;;
   *components/ev2g_transport_wifi/*)
     require_skill "components/ev2g_transport_wifi/.claude/skills/wifi-websocket/SKILL.md"
     require_skill ".claude/skills/transport-protocol/SKILL.md"

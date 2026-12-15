@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deterministic hardware, C safety & component-isolation check (0 tokens when clean).
+# Deterministic hardware, threading, C safety & component-isolation check (0 tokens when clean).
 
 check_file() {
   local file="$1"
@@ -17,6 +17,14 @@ check_file() {
       fi
       if grep -nE '\b(float|double)\b' "$file"; then
         echo "NUMERIC SAFETY VIOLATION in $file: use integer millivolts (uint32_t) in core/protocol, not float/double."
+        failed=1
+      fi
+      ;;
+    lib/ev2g_rt/src/ev2g_rt_os_freertos.c)
+      ;;
+    lib/ev2g_rt/*)
+      if grep -nE '#include\s+[<"](freertos/|esp_)' "$file"; then
+        echo "OS ABSTRACTION VIOLATION in $file: only ev2g_rt_os_freertos.c may include FreeRTOS/ESP headers."
         failed=1
       fi
       ;;
@@ -36,6 +44,12 @@ check_file() {
 
   case "$file" in
     *.c|*.h)
+      if [[ "$file" != "lib/ev2g_rt/src/ev2g_rt_os_freertos.c" ]]; then
+        if grep -nE '\bxTaskCreate(PinnedToCore)?\s*\(' "$file"; then
+          echo "THREADING PATTERN VIOLATION in $file: raw xTaskCreate is banned; use lib/ev2g_rt ev2g_rt_actor_start()."
+          failed=1
+        fi
+      fi
       if grep -nE '\bGPIO\.out\b' "$file"; then
         echo "HARDWARE SAFETY VIOLATION in $file: direct GPIO.out bit-fiddling is banned; use ev2g_hal_t / gpio_set_level."
         failed=1
@@ -70,7 +84,7 @@ if [[ "${1:-}" == "--all" ]]; then
     if ! check_file "$f"; then
       status=1
     fi
-  done < <(find components main test sim -type f \( -name '*.c' -o -name '*.h' \) -print0 2>/dev/null)
+  done < <(find components lib main test sim -type f \( -name '*.c' -o -name '*.h' \) -print0 2>/dev/null)
   exit $status
 fi
 

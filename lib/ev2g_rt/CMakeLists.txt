@@ -1,0 +1,11 @@
+idf_component_register(
+    SRCS
+        "src/ev2g_rt_queue.c"
+        "src/ev2g_rt_snapshot.c"
+        "src/ev2g_rt_actor.c"
+        "src/ev2g_rt_os_freertos.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        freertos
+)

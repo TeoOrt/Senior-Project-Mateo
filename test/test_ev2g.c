@@ -7,9 +7,13 @@
 #include "ev2g_http.h"
 #include "ev2g_protocol.h"
 #include "ev2g_relays.h"
+#include "ev2g_rt_actor.h"
+#include "ev2g_rt_queue.h"
+#include "ev2g_rt_snapshot.h"
 #include "ev2g_telemetry.h"
 #include "ev2g_transport.h"
 #include "fake_hal.h"
+#include "fake_rt_os.h"
 
 static void test_battery_thresholds_no_boundary_fallthrough(void)
 {
@@ -392,6 +396,122 @@ static void test_upward_telemetry_stream_targets_locked_transport_only(void)
     assert(strstr(cap.last_frame, "\"seq\":2") != NULL);
 }
 
+typedef struct {
+    uint32_t msg_sum;
+    uint32_t tick_count;
+} test_actor_state_t;
+
+static void test_actor_on_msg(void *ctx, const ev2g_rt_msg_t *msg)
+{
+    test_actor_state_t *st = (test_actor_state_t *)ctx;
+    st->msg_sum += msg->source_id;
+}
+
+static void test_actor_on_tick(void *ctx)
+{
+    test_actor_state_t *st = (test_actor_state_t *)ctx;
+    st->tick_count++;
+}
+
+static void test_rt_queue_burst_backpressure_and_drop_oldest(void)
+{
+    const ev2g_rt_os_t *os = ev2g_fake_rt_os();
+
+    /* 1. Reject-on-overflow protects ESP32 from 1000-client command floods */
+    ev2g_rt_queue_t q;
+    assert(ev2g_rt_queue_init(&q, os, EV2G_RT_OVERFLOW_REJECT) == EV2G_RT_OK);
+
+    for (uint32_t i = 0U; i < 1000U; ++i) {
+        ev2g_rt_msg_t m;
+        memset(&m, 0, sizeof(m));
+        m.msg_type = 1U;
+        m.source_id = i;
+        ev2g_rt_status_t st = ev2g_rt_queue_push(&q, &m);
+        if (i < EV2G_RT_QUEUE_CAPACITY) {
+            assert(st == EV2G_RT_OK);
+        } else {
+            assert(st == EV2G_RT_ERR_QUEUE_FULL);
+        }
+    }
+    assert(ev2g_rt_queue_depth(&q) == EV2G_RT_QUEUE_CAPACITY);
+    assert(ev2g_rt_queue_dropped(&q) == (1000U - EV2G_RT_QUEUE_CAPACITY));
+
+    /* FIFO order preserved for accepted commands */
+    for (uint32_t i = 0U; i < EV2G_RT_QUEUE_CAPACITY; ++i) {
+        ev2g_rt_msg_t out;
+        assert(ev2g_rt_queue_pop(&q, &out, 0U) == EV2G_RT_OK);
+        assert(out.source_id == i);
+    }
+    ev2g_rt_queue_deinit(&q);
+
+    /* 2. Drop-oldest keeps the freshest 32 items under burst load */
+    assert(ev2g_rt_queue_init(&q, os, EV2G_RT_OVERFLOW_DROP_OLDEST) == EV2G_RT_OK);
+    for (uint32_t i = 0U; i < 100U; ++i) {
+        ev2g_rt_msg_t m;
+        memset(&m, 0, sizeof(m));
+        m.source_id = i;
+        assert(ev2g_rt_queue_push(&q, &m) == EV2G_RT_OK);
+    }
+    assert(ev2g_rt_queue_depth(&q) == EV2G_RT_QUEUE_CAPACITY);
+    assert(ev2g_rt_queue_dropped(&q) == (100U - EV2G_RT_QUEUE_CAPACITY));
+
+    ev2g_rt_msg_t first;
+    assert(ev2g_rt_queue_pop(&q, &first, 0U) == EV2G_RT_OK);
+    assert(first.source_id == (100U - EV2G_RT_QUEUE_CAPACITY));
+    ev2g_rt_queue_deinit(&q);
+}
+
+static void test_rt_snapshot_bus_latest_wins_under_slow_consumer(void)
+{
+    const ev2g_rt_os_t *os = ev2g_fake_rt_os();
+    ev2g_rt_snapshot_t snap;
+    assert(ev2g_rt_snapshot_init(&snap, os) == EV2G_RT_OK);
+
+    /* Producer publishes 500 updates rapidly; slow consumer skips straight to #500 */
+    char frame[64];
+    uint32_t last_pub_seq = 0U;
+    for (uint32_t i = 1U; i <= 500U; ++i) {
+        int n = snprintf(frame, sizeof(frame), "{\"seq\":%lu}", (unsigned long)i);
+        assert(n > 0);
+        assert(ev2g_rt_snapshot_publish(&snap, frame, (size_t)n, &last_pub_seq) == EV2G_RT_OK);
+    }
+    assert(last_pub_seq == 500U);
+
+    uint32_t consumer_seq = 0U;
+    char out[64];
+    size_t out_len = 0U;
+    assert(ev2g_rt_snapshot_read_latest(&snap, &consumer_seq, out, sizeof(out), &out_len) == EV2G_RT_OK);
+    assert(consumer_seq == 500U);
+    assert(strcmp(out, "{\"seq\":500}") == 0);
+
+    /* No duplicate delivery until a newer frame arrives */
+    assert(ev2g_rt_snapshot_read_latest(&snap, &consumer_seq, out, sizeof(out), &out_len) == EV2G_RT_ERR_NO_DATA);
+    ev2g_rt_snapshot_deinit(&snap);
+}
+
+static void test_rt_actor_single_owner_dispatch_and_tick(void)
+{
+    const ev2g_rt_os_t *os = ev2g_fake_rt_os();
+    test_actor_state_t st = {0};
+    ev2g_rt_actor_t actor;
+    assert(ev2g_rt_actor_init(&actor, os, EV2G_RT_OVERFLOW_REJECT, test_actor_on_msg, test_actor_on_tick, &st, 50U) == EV2G_RT_OK);
+
+    ev2g_rt_msg_t m1 = { .source_id = 10U };
+    ev2g_rt_msg_t m2 = { .source_id = 25U };
+    assert(ev2g_rt_actor_post(&actor, &m1) == EV2G_RT_OK);
+    assert(ev2g_rt_actor_post(&actor, &m2) == EV2G_RT_OK);
+
+    assert(ev2g_rt_actor_step(&actor, 0U) == EV2G_RT_OK);
+    assert(ev2g_rt_actor_step(&actor, 0U) == EV2G_RT_OK);
+    assert(st.msg_sum == 35U);
+    assert(st.tick_count == 0U);
+
+    /* Empty inbox triggers periodic tick */
+    assert(ev2g_rt_actor_step(&actor, 0U) == EV2G_RT_OK);
+    assert(st.tick_count == 1U);
+    ev2g_rt_queue_deinit(&actor.inbox);
+}
+
 int main(void)
 {
     test_battery_thresholds_no_boundary_fallthrough();
@@ -404,6 +524,9 @@ int main(void)
     test_transport_lock_wifi_shuts_down_ble();
     test_transport_lock_ble_shuts_down_wifi_and_runs_commands();
     test_upward_telemetry_stream_targets_locked_transport_only();
+    test_rt_queue_burst_backpressure_and_drop_oldest();
+    test_rt_snapshot_bus_latest_wins_under_slow_consumer();
+    test_rt_actor_single_owner_dispatch_and_tick();
     printf("All EV2G host tests passed!\n");
     return 0;
 }

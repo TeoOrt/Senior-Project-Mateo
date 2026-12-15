@@ -22,7 +22,7 @@ jobs:
         run: |
           mkdir -p test_build
           cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow \
-            -Icomponents/ev2g_core/include -Icomponents/ev2g_protocol/include -Itest \
+            -Icomponents/ev2g_core/include -Icomponents/ev2g_protocol/include -Ilib/ev2g_rt/include -Itest \
             components/ev2g_core/src/ev2g_battery.c \
             components/ev2g_core/src/ev2g_events.c \
             components/ev2g_core/src/ev2g_telemetry.c \

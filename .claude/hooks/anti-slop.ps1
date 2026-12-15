@@ -31,6 +31,13 @@ function Test-Ev2gFile {
         }
     }
 
+    if ($rel -like 'lib/ev2g_rt/*' -and $rel -ne 'lib/ev2g_rt/src/ev2g_rt_os_freertos.c') {
+        if ($content -match '#include\s+[<"](freertos/|esp_)') {
+            [Console]::Error.WriteLine("OS ABSTRACTION VIOLATION in ${rel}: only ev2g_rt_os_freertos.c may include FreeRTOS/ESP headers.")
+            $ok = $false
+        }
+    }
+
     if ($rel -like 'components/ev2g_transport_wifi/*') {
         if ($content -match '#include\s+[<"](ev2g_ble_transport|nimble/|host/ble_|services/gap/|services/gatt/)') {
             [Console]::Error.WriteLine("TRANSPORT ISOLATION VIOLATION in ${rel}: ev2g_transport_wifi must never include BLE headers.")
@@ -46,6 +53,12 @@ function Test-Ev2gFile {
     }
 
     if ($rel -match '\.(c|h)$') {
+        if ($rel -ne 'lib/ev2g_rt/src/ev2g_rt_os_freertos.c') {
+            if ($content -match '\bxTaskCreate(PinnedToCore)?\s*\(') {
+                [Console]::Error.WriteLine("THREADING PATTERN VIOLATION in ${rel}: raw xTaskCreate is banned; use lib/ev2g_rt ev2g_rt_actor_start().")
+                $ok = $false
+            }
+        }
         if ($content -match '\bGPIO\.out\b') {
             [Console]::Error.WriteLine("HARDWARE SAFETY VIOLATION in ${rel}: direct GPIO.out bit-fiddling is banned; use ev2g_hal_t / gpio_set_level.")
             $ok = $false
@@ -75,7 +88,7 @@ if ($All) {
         [Console]::Error.WriteLine("REPO HYGIENE VIOLATION: build/ directory must not exist in source control.")
         $passed = $false
     }
-    foreach ($dir in @('components', 'main', 'test', 'sim')) {
+    foreach ($dir in @('components', 'lib', 'main', 'test', 'sim')) {
         $fullDir = Join-Path $repoRoot $dir
         if (Test-Path $fullDir) {
             Get-ChildItem -Path $fullDir -Recurse -File -Include '*.c', '*.h' | ForEach-Object {

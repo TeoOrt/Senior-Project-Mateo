@@ -10,17 +10,21 @@ CORE_SRCS := \
 	components/ev2g_core/src/ev2g_transport.c \
 	components/ev2g_core/src/ev2g_relays.c \
 	components/ev2g_protocol/src/ev2g_protocol.c \
-	components/ev2g_protocol/src/ev2g_http.c
+	components/ev2g_protocol/src/ev2g_http.c \
+	lib/ev2g_rt/src/ev2g_rt_queue.c \
+	lib/ev2g_rt/src/ev2g_rt_snapshot.c \
+	lib/ev2g_rt/src/ev2g_rt_actor.c
 
 TEST_SRCS := \
 	test/fake_hal.c \
+	test/fake_rt_os.c \
 	test/test_ev2g.c
 
 SIM_SRCS := \
 	test/fake_hal.c \
 	sim/ev2g_sim.c
 
-INCLUDES := -Icomponents/ev2g_core/include -Icomponents/ev2g_protocol/include -Itest
+INCLUDES := -Icomponents/ev2g_core/include -Icomponents/ev2g_protocol/include -Ilib/ev2g_rt/include -Itest
 
 .PHONY: test-host sim clean lint
 
