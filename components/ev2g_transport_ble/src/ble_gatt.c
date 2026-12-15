@@ -1,11 +1,11 @@
-#include "ble_gatt.h"
+#include "ev2g_ble_transport.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "esp_log.h"
-#include "ev2g_ble_proto.h"
+#include "ev2g_protocol.h"
 #include "ev2g_transport.h"
 #include "host/ble_hs.h"
 #include "host/ble_uuid.h"
@@ -23,7 +23,7 @@ static const ble_uuid128_t s_ev2g_svc_uuid = BLE_UUID128_INIT(
     0x47, 0x32, 0x56, 0x45, 0x01, 0x00, 0xa1, 0xe2
 );
 
-/* Command/Response Characteristic UUID: e2a10002-4556-3247-8000-00805f9b34fb */
+/* Command/Telemetry Characteristic UUID: e2a10002-4556-3247-8000-00805f9b34fb */
 static const ble_uuid128_t s_ev2g_chr_uuid = BLE_UUID128_INIT(
     0xfb, 0x34, 0x9b, 0x5f, 0x80, 0x00, 0x00, 0x80,
     0x47, 0x32, 0x56, 0x45, 0x02, 0x00, 0xa1, 0xe2
@@ -33,9 +33,11 @@ static ev2g_controller_t *s_controller = NULL;
 static SemaphoreHandle_t s_lock = NULL;
 static uint8_t s_own_addr_type = 0;
 static uint16_t s_chr_val_handle = 0;
+static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static bool s_notify_enabled = false;
 static bool s_running = false;
-static char s_last_response[512] = "{\"status\":\"ready\"}";
-static size_t s_last_response_len = 18U;
+static char s_last_response[512] = "{\"type\":\"status\",\"status\":\"ready\"}";
+static size_t s_last_response_len = 34U;
 
 static void start_advertising(void);
 
@@ -55,7 +57,7 @@ static int gatt_chr_access_cb(
     }
 
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-        char cmd_buf[64];
+        char cmd_buf[128];
         uint16_t rx_len = OS_MBUF_PKTLEN(ctxt->om);
         if (rx_len == 0U || rx_len >= sizeof(cmd_buf)) {
             return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -70,14 +72,14 @@ static int gatt_chr_access_cb(
         if (s_controller == NULL || s_lock == NULL) {
             return BLE_ATT_ERR_UNLIKELY;
         }
-
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
             return BLE_ATT_ERR_UNLIKELY;
         }
 
         size_t out_len = 0U;
-        (void)ev2g_ble_handle_command(
+        (void)ev2g_protocol_handle_message(
             s_controller,
+            EV2G_TRANSPORT_BLE,
             cmd_buf,
             (size_t)copied,
             s_last_response,
@@ -121,13 +123,16 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
-                ESP_LOGI(TAG, "BLE client connected; claiming exclusive BLE transport lock");
+                s_conn_handle = event->connect.conn_handle;
+                s_notify_enabled = false;
+                ESP_LOGI(TAG, "BLE client connected (handle=%u); claiming exclusive BLE lock", s_conn_handle);
                 if (s_controller != NULL && s_controller->transport != NULL && s_lock != NULL) {
                     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000)) == pdTRUE) {
                         ev2g_status_t st = ev2g_transport_claim(s_controller->transport, EV2G_TRANSPORT_BLE);
                         xSemaphoreGive(s_lock);
                         if (st == EV2G_ERR_TRANSPORT_LOCKED) {
                             (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+                            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
                         }
                     }
                 }
@@ -136,7 +141,16 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             }
             return 0;
 
+        case BLE_GAP_EVENT_SUBSCRIBE:
+            if (event->subscribe.attr_handle == s_chr_val_handle) {
+                s_notify_enabled = (event->subscribe.cur_notify != 0);
+                ESP_LOGI(TAG, "BLE telemetry notifications %s", s_notify_enabled ? "enabled" : "disabled");
+            }
+            return 0;
+
         case BLE_GAP_EVENT_DISCONNECT:
+            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+            s_notify_enabled = false;
             ESP_LOGI(TAG, "BLE client disconnected");
             if (s_running && s_controller != NULL &&
                 (s_controller->transport == NULL ||
@@ -198,7 +212,7 @@ static void nimble_host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-esp_err_t ev2g_ble_gatt_start(ev2g_controller_t *controller, SemaphoreHandle_t lock)
+esp_err_t ev2g_ble_transport_start(ev2g_controller_t *controller, SemaphoreHandle_t lock)
 {
     if (controller == NULL || lock == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -209,6 +223,8 @@ esp_err_t ev2g_ble_gatt_start(ev2g_controller_t *controller, SemaphoreHandle_t l
 
     s_controller = controller;
     s_lock = lock;
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_notify_enabled = false;
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
@@ -230,17 +246,41 @@ esp_err_t ev2g_ble_gatt_start(ev2g_controller_t *controller, SemaphoreHandle_t l
     return ESP_OK;
 }
 
-esp_err_t ev2g_ble_gatt_stop(void)
+esp_err_t ev2g_ble_transport_stop(void)
 {
     if (!s_running) {
         return ESP_OK;
     }
     s_running = false;
+    s_notify_enabled = false;
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     (void)ble_gap_adv_stop();
-    int rc = nimble_port_stop();
-    if (rc == 0) {
+    if (nimble_port_stop() == 0) {
         (void)nimble_port_deinit();
     }
-    ESP_LOGI(TAG, "BLE GATT stopped (unused radio powered down)");
+    ESP_LOGI(TAG, "BLE transport stopped (unused radio powered down)");
     return ESP_OK;
+}
+
+esp_err_t ev2g_ble_transport_notify(const char *frame, size_t len)
+{
+    if (!s_running || frame == NULL || len == 0U) {
+        return ESP_OK;
+    }
+
+    size_t copy_len = (len < sizeof(s_last_response)) ? len : (sizeof(s_last_response) - 1U);
+    memcpy(s_last_response, frame, copy_len);
+    s_last_response[copy_len] = '\0';
+    s_last_response_len = copy_len;
+
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE || !s_notify_enabled) {
+        return ESP_OK;
+    }
+
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(frame, (uint16_t)copy_len);
+    if (om == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    int rc = ble_gatts_notify_custom(s_conn_handle, s_chr_val_handle, om);
+    return (rc == 0) ? ESP_OK : ESP_FAIL;
 }

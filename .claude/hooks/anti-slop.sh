@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deterministic hardware & C anti-slop + HAL boundary check (0 tokens when clean).
-# Usage:
-#   .claude/hooks/anti-slop.sh --all   (CI / full repo scan)
-#   .claude/hooks/anti-slop.sh         (Claude Code PostToolUse hook via stdin JSON)
+# Deterministic hardware, C safety & component-isolation check (0 tokens when clean).
 
 check_file() {
   local file="$1"
@@ -13,13 +10,25 @@ check_file() {
   [[ -f "$file" ]] || return 0
 
   case "$file" in
-    components/ev2g_core/*)
-      if grep -nE '#include\s+[<"](esp_|driver/|freertos/|lwip/|hal/)' "$file"; then
-        echo "HAL BOUNDARY VIOLATION in $file: ev2g_core must not include ESP-IDF/FreeRTOS/lwIP headers."
+    components/ev2g_core/*|components/ev2g_protocol/*)
+      if grep -nE '#include\s+[<"](esp_|driver/|freertos/|lwip/|hal/|nimble/|host/ble_|ev2g_wifi_transport|ev2g_ble_transport)' "$file"; then
+        echo "LAYER ISOLATION VIOLATION in $file: core/protocol must remain 100% platform- and transport-agnostic."
         failed=1
       fi
       if grep -nE '\b(float|double)\b' "$file"; then
-        echo "NUMERIC SAFETY VIOLATION in $file: use integer millivolts (uint32_t) in ev2g_core, not float/double."
+        echo "NUMERIC SAFETY VIOLATION in $file: use integer millivolts (uint32_t) in core/protocol, not float/double."
+        failed=1
+      fi
+      ;;
+    components/ev2g_transport_wifi/*)
+      if grep -nE '#include\s+[<"](ev2g_ble_transport|nimble/|host/ble_|services/gap/|services/gatt/)' "$file"; then
+        echo "TRANSPORT ISOLATION VIOLATION in $file: ev2g_transport_wifi must never include BLE headers."
+        failed=1
+      fi
+      ;;
+    components/ev2g_transport_ble/*)
+      if grep -nE '#include\s+[<"](ev2g_wifi_transport|esp_wifi|esp_http_server|esp_netif)' "$file"; then
+        echo "TRANSPORT ISOLATION VIOLATION in $file: ev2g_transport_ble must never include Wi-Fi/HTTP headers."
         failed=1
       fi
       ;;
@@ -65,7 +74,6 @@ if [[ "${1:-}" == "--all" ]]; then
   exit $status
 fi
 
-# Hook mode: parse file_path from stdin JSON without requiring jq
 payload="$(cat || true)"
 target="$(printf '%s' "$payload" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 target="${target//\\//}"

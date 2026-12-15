@@ -1,0 +1,11 @@
+idf_component_register(
+    SRCS
+        "src/ble_gatt.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        ev2g_core
+        ev2g_protocol
+    PRIV_REQUIRES
+        bt
+)

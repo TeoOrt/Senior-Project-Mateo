@@ -1,15 +1,15 @@
-#include "ble_gatt.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp32_hal.h"
+#include "ev2g_ble_transport.h"
+#include "ev2g_protocol.h"
 #include "ev2g_relays.h"
 #include "ev2g_transport.h"
+#include "ev2g_wifi_transport.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "http_server.h"
 #include "nvs_flash.h"
 #include "telemetry_task.h"
-#include "wifi_ap.h"
 
 static const char *TAG = "ev2g_main";
 
@@ -22,15 +22,12 @@ static ev2g_status_t transport_start_cb(void *ctx, ev2g_transport_id_t transport
 {
     (void)ctx;
     if (transport == EV2G_TRANSPORT_WIFI) {
-        if (ev2g_wifi_ap_start(&s_controller, s_ctrl_lock) != ESP_OK) {
-            return EV2G_ERR_HAL;
-        }
-        return (ev2g_http_server_start(&s_controller, s_ctrl_lock) == ESP_OK)
+        return (ev2g_wifi_transport_start(&s_controller, s_ctrl_lock) == ESP_OK)
                    ? EV2G_OK
                    : EV2G_ERR_HAL;
     }
     if (transport == EV2G_TRANSPORT_BLE) {
-        return (ev2g_ble_gatt_start(&s_controller, s_ctrl_lock) == ESP_OK)
+        return (ev2g_ble_transport_start(&s_controller, s_ctrl_lock) == ESP_OK)
                    ? EV2G_OK
                    : EV2G_ERR_HAL;
     }
@@ -41,11 +38,31 @@ static ev2g_status_t transport_stop_cb(void *ctx, ev2g_transport_id_t transport)
 {
     (void)ctx;
     if (transport == EV2G_TRANSPORT_WIFI) {
-        (void)ev2g_http_server_stop();
-        return (ev2g_wifi_ap_stop() == ESP_OK) ? EV2G_OK : EV2G_ERR_HAL;
+        return (ev2g_wifi_transport_stop() == ESP_OK) ? EV2G_OK : EV2G_ERR_HAL;
     }
     if (transport == EV2G_TRANSPORT_BLE) {
-        return (ev2g_ble_gatt_stop() == ESP_OK) ? EV2G_OK : EV2G_ERR_HAL;
+        return (ev2g_ble_transport_stop() == ESP_OK) ? EV2G_OK : EV2G_ERR_HAL;
+    }
+    return EV2G_ERR_INVALID_ARG;
+}
+
+static ev2g_status_t upward_publish_cb(
+    void *ctx,
+    ev2g_transport_id_t transport,
+    const char *frame,
+    size_t len
+)
+{
+    (void)ctx;
+    if (transport == EV2G_TRANSPORT_WIFI) {
+        return (ev2g_wifi_transport_broadcast(frame, len) == ESP_OK)
+                   ? EV2G_OK
+                   : EV2G_ERR_HAL;
+    }
+    if (transport == EV2G_TRANSPORT_BLE) {
+        return (ev2g_ble_transport_notify(frame, len) == ESP_OK)
+                   ? EV2G_OK
+                   : EV2G_ERR_HAL;
     }
     return EV2G_ERR_INVALID_ARG;
 }
@@ -54,6 +71,11 @@ static const ev2g_transport_hal_t s_transport_hal = {
     .ctx = NULL,
     .start = transport_start_cb,
     .stop = transport_stop_cb,
+};
+
+static const ev2g_push_sink_t s_push_sink = {
+    .ctx = NULL,
+    .publish = upward_publish_cb,
 };
 
 static esp_err_t init_nvs(void)
@@ -84,12 +106,12 @@ void app_main(void)
 
     ev2g_controller_attach_transport(&s_controller, &s_transport);
     if (ev2g_transport_init(&s_transport, &s_transport_hal, &s_controller.events) != EV2G_OK) {
-        ESP_LOGE(TAG, "Failed to start Wi-Fi + BLE selection layer");
+        ESP_LOGE(TAG, "Failed to start Wi-Fi WebSocket + BLE selection layer");
         return;
     }
 
-    ESP_ERROR_CHECK(ev2g_telemetry_task_start(&s_controller, s_ctrl_lock));
+    ESP_ERROR_CHECK(ev2g_telemetry_task_start(&s_controller, &s_push_sink, s_ctrl_lock));
 
-    ESP_LOGI(TAG, "EV2G ready in SELECTING mode: connect via Wi-Fi (%s) or BLE (%s) to lock protocol",
+    ESP_LOGI(TAG, "EV2G ready in SELECTING mode: Wi-Fi WS (%s) or BLE (%s) with live upward telemetry",
              CONFIG_EV2G_WIFI_SSID, CONFIG_EV2G_BLE_DEVICE_NAME);
 }

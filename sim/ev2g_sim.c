@@ -21,8 +21,8 @@
 #include <unistd.h>
 
 #include "ev2g_battery.h"
-#include "ev2g_ble_proto.h"
 #include "ev2g_http.h"
+#include "ev2g_protocol.h"
 #include "ev2g_relays.h"
 #include "ev2g_transport.h"
 #include "fake_hal.h"
@@ -168,7 +168,7 @@ int main(void)
                 } else if (strcmp(method, "POST") == 0 && strncmp(path, "/sim/ble/", 9U) == 0) {
                     const char *ble_cmd = path + 9U;
                     size_t out_len = 0U;
-                    ev2g_status_t bst = ev2g_ble_handle_command(&ctrl, ble_cmd, strlen(ble_cmd), body, sizeof(body), &out_len);
+                    ev2g_status_t bst = ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_BLE, ble_cmd, strlen(ble_cmd), body, sizeof(body), &out_len);
                     resp.content_kind = EV2G_CONTENT_JSON;
                     resp.body_len = out_len;
                     resp.status_code = (bst == EV2G_OK) ? 200U

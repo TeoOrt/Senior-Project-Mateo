@@ -23,9 +23,9 @@
     }
     header h1 { font-size: 28px; margin-bottom: 6px; }
     header p { opacity: 0.9; font-size: 14px; }
+    .badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
     .mode-badge {
       display: inline-block;
-      margin-top: 10px;
       padding: 4px 12px;
       border-radius: 999px;
       font-size: 12px;
@@ -35,6 +35,9 @@
     }
     .mode-badge.shed { background: #b45309; }
     .mode-badge.fault { background: #b91c1c; }
+    .mode-badge.transport { background: #0284c7; }
+    .mode-badge.stream { background: #475569; }
+    .mode-badge.stream.live { background: #0d9488; }
     .card {
       background: #1e293b;
       border-radius: 14px;
@@ -78,15 +81,18 @@
   <div class="container">
     <header>
       <h1>EP Electric EV2G</h1>
-      <p>Vehicle-to-Grid Relay, Safety Interlock &amp; Battery Monitor</p>
-      <div class="mode-badge" id="modeBadge">MODE: --</div>
-      <div class="mode-badge" id="transportBadge" style="background:#0284c7;margin-left:8px;">TRANSPORT: --</div>
+      <p>Live WebSocket / BLE Vehicle-to-Grid Controller</p>
+      <div class="badges">
+        <div class="mode-badge" id="modeBadge">MODE: --</div>
+        <div class="mode-badge transport" id="transportBadge">TRANSPORT: --</div>
+        <div class="mode-badge stream" id="streamBadge">STREAM: CONNECTING</div>
+      </div>
     </header>
 
     <section class="card">
-      <h2>Battery Telemetry</h2>
+      <h2>Live Battery Telemetry</h2>
       <div class="battery-readout" id="batteryPct">--%</div>
-      <div class="battery-meta" id="batteryMeta">Waiting for ESP32 reading...</div>
+      <div class="battery-meta" id="batteryMeta">Waiting for live stream...</div>
       <div class="warning" id="batteryWarn" hidden>Low Power — House Load Shedding Active</div>
     </section>
 
@@ -96,7 +102,7 @@
         <button id="btnGrid" type="button">Grid / Charge: --</button>
         <button id="btnHouse1" type="button">House 1 Grid: --</button>
         <button id="btnHouse2" type="button">House 2 Grid: --</button>
-        <button id="btnRefresh" class="refresh" type="button">Refresh Telemetry</button>
+        <button id="btnRefresh" class="refresh" type="button">Sync Events</button>
       </div>
       <button id="btnStop" class="danger" type="button">All Relays OFF (Safe Stop)</button>
       <button id="btnClearFault" class="warn-btn" type="button" hidden>Clear Latched Fault</button>
@@ -109,13 +115,14 @@
       </ul>
     </section>
 
-    <div class="status-bar" id="statusBar">Connecting...</div>
+    <div class="status-bar" id="statusBar">Connecting to WebSocket...</div>
   </div>
 
   <script>
     const els = {
       mode: document.getElementById("modeBadge"),
       transport: document.getElementById("transportBadge"),
+      stream: document.getElementById("streamBadge"),
       pct: document.getElementById("batteryPct"),
       meta: document.getElementById("batteryMeta"),
       warn: document.getElementById("batteryWarn"),
@@ -129,6 +136,9 @@
       status: document.getElementById("statusBar"),
     };
 
+    let ws = null;
+    let wsConnected = false;
+
     function renderState(state) {
       const mode = state.mode || "NORMAL";
       els.mode.textContent = "MODE: " + mode;
@@ -140,71 +150,139 @@
       if (state.transport) {
         els.transport.textContent = "TRANSPORT: " + state.transport.active + " (" + state.transport.state + ")";
       }
+      if (state.type === "telemetry" && typeof state.seq === "number") {
+        els.stream.textContent = "WS LIVE #" + state.seq;
+        els.stream.classList.add("live");
+      }
 
       const b = state.battery;
-      els.pct.textContent = b.percent + "%";
-      els.meta.textContent = b.millivolts + " mV instant / " + b.filteredMillivolts + " mV filtered (ADC " + b.raw + ")";
-      els.warn.hidden = !b.lowPower && mode !== "LOW_BATTERY_SHED";
+      if (b) {
+        els.pct.textContent = b.percent + "%";
+        els.meta.textContent = b.millivolts + " mV instant / " + b.filteredMillivolts + " mV filtered (ADC " + b.raw + ")";
+        els.warn.hidden = !b.lowPower && mode !== "LOW_BATTERY_SHED";
+      }
 
       const r = state.relays;
-      els.grid.textContent = r.gridCharge ? "Charging Battery (ON)" : "Powering Grid (OFF)";
-      els.grid.classList.toggle("active", r.gridCharge);
+      if (r) {
+        els.grid.textContent = r.gridCharge ? "Charging Battery (ON)" : "Powering Grid (OFF)";
+        els.grid.classList.toggle("active", r.gridCharge);
 
-      els.house1.textContent = r.house1 ? "House 1 Grid: ON" : "House 1 Grid: OFF";
-      els.house1.classList.toggle("active", r.house1);
+        els.house1.textContent = r.house1 ? "House 1 Grid: ON" : "House 1 Grid: OFF";
+        els.house1.classList.toggle("active", r.house1);
 
-      els.house2.textContent = r.house2 ? "House 2 Grid: ON" : "House 2 Grid: OFF";
-      els.house2.classList.toggle("active", r.house2);
+        els.house2.textContent = r.house2 ? "House 2 Grid: ON" : "House 2 Grid: OFF";
+        els.house2.classList.toggle("active", r.house2);
+      }
 
-      els.status.textContent = "Synced at " + new Date().toLocaleTimeString();
+      els.status.textContent = "Updated at " + new Date().toLocaleTimeString();
     }
 
-    async function refreshEvents() {
-      try {
-        const res = await fetch("/api/events");
-        if (!res.ok) return;
-        const data = await res.json();
-        els.events.innerHTML = "";
-        const list = (data.events || []).slice().reverse();
-        if (list.length === 0) {
-          const li = document.createElement("li");
-          li.textContent = "No events yet";
-          els.events.appendChild(li);
-          return;
-        }
-        list.forEach((evt) => {
-          const li = document.createElement("li");
-          li.textContent = "#" + evt.seq + " " + evt.type + " (code=" + evt.code + ", val=" + evt.value + ")";
-          els.events.appendChild(li);
-        });
-      } catch (_) {}
+    function renderEvents(events) {
+      els.events.innerHTML = "";
+      const list = (events || []).slice().reverse();
+      if (list.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "No events yet";
+        els.events.appendChild(li);
+        return;
+      }
+      list.forEach((evt) => {
+        const li = document.createElement("li");
+        li.textContent = "#" + evt.seq + " " + evt.type + " (code=" + evt.code + ", val=" + evt.value + ")";
+        els.events.appendChild(li);
+      });
     }
 
-    async function callApi(method, path) {
-      try {
-        els.status.textContent = "Sending " + method + " " + path + "...";
-        const res = await fetch(path, { method });
-        const data = await res.json();
-        if (!res.ok) {
-          els.status.textContent = "Blocked (" + res.status + "): " + (data.error || "request failed");
-          await refreshEvents();
-          return;
-        }
-        renderState(data);
-        await refreshEvents();
-      } catch (err) {
-        els.status.textContent = "Request failed: " + err.message;
+    function handleFrame(frame) {
+      if (frame.type === "telemetry" || frame.type === "state") {
+        renderState(frame);
+      } else if (frame.type === "events") {
+        renderEvents(frame.events);
+      } else if (frame.type === "error") {
+        els.status.textContent = "Blocked: " + frame.error;
       }
     }
 
-    els.grid.addEventListener("click", () => callApi("POST", "/api/relay/grid"));
-    els.house1.addEventListener("click", () => callApi("POST", "/api/relay/house1"));
-    els.house2.addEventListener("click", () => callApi("POST", "/api/relay/house2"));
-    els.refresh.addEventListener("click", () => callApi("GET", "/api/state"));
-    els.stop.addEventListener("click", () => callApi("POST", "/api/emergency-off"));
-    els.clearFault.addEventListener("click", () => callApi("POST", "/api/clear-fault"));
+    async function fallbackHttp(cmd) {
+      const map = {
+        STATE: ["GET", "/api/state"],
+        EVENTS: ["GET", "/api/events"],
+        GRID: ["POST", "/api/relay/grid"],
+        HOUSE1: ["POST", "/api/relay/house1"],
+        HOUSE2: ["POST", "/api/relay/house2"],
+        STOP: ["POST", "/api/emergency-off"],
+        CLEAR_FAULT: ["POST", "/api/clear-fault"],
+      };
+      const entry = map[cmd];
+      if (!entry) return;
+      try {
+        const res = await fetch(entry[1], { method: entry[0] });
+        const data = await res.json();
+        handleFrame(data);
+      } catch (err) {
+        els.status.textContent = "HTTP fallback error: " + err.message;
+      }
+    }
 
-    callApi("GET", "/api/state");
+    function sendCommand(cmd) {
+      if (wsConnected && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(cmd);
+        if (cmd !== "EVENTS") {
+          ws.send("EVENTS");
+        }
+      } else {
+        fallbackHttp(cmd);
+      }
+    }
+
+    function connectWebSocket() {
+      const proto = location.protocol === "https:" ? "wss://" : "ws://";
+      try {
+        ws = new WebSocket(proto + location.host + "/ws");
+      } catch (_) {
+        els.stream.textContent = "HTTP FALLBACK";
+        fallbackHttp("STATE");
+        fallbackHttp("EVENTS");
+        return;
+      }
+
+      ws.onopen = () => {
+        wsConnected = true;
+        els.stream.textContent = "WS CONNECTED";
+        els.stream.classList.add("live");
+        ws.send("STATE");
+        ws.send("EVENTS");
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          handleFrame(JSON.parse(event.data));
+        } catch (_) {}
+      };
+
+      ws.onclose = () => {
+        wsConnected = false;
+        els.stream.textContent = "RECONNECTING...";
+        els.stream.classList.remove("live");
+        setTimeout(connectWebSocket, 1500);
+      };
+
+      ws.onerror = () => {
+        wsConnected = false;
+        els.stream.textContent = "HTTP FALLBACK";
+        fallbackHttp("STATE");
+        fallbackHttp("EVENTS");
+      };
+    }
+
+    els.grid.addEventListener("click", () => sendCommand("GRID"));
+    els.house1.addEventListener("click", () => sendCommand("HOUSE1"));
+    els.house2.addEventListener("click", () => sendCommand("HOUSE2"));
+    els.refresh.addEventListener("click", () => sendCommand("EVENTS"));
+    els.stop.addEventListener("click", () => sendCommand("STOP"));
+    els.clearFault.addEventListener("click", () => sendCommand("CLEAR_FAULT"));
+
+    connectWebSocket();
   </script>
 </body>
 </html>

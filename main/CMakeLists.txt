@@ -1,24 +1,17 @@
 idf_component_register(
     SRCS
         "app_main.c"
-        "ble_gatt.c"
         "esp32_hal.c"
-        "wifi_ap.c"
-        "http_server.c"
         "telemetry_task.c"
     INCLUDE_DIRS
         "."
     PRIV_REQUIRES
         ev2g_core
-        bt
+        ev2g_protocol
+        ev2g_transport_wifi
+        ev2g_transport_ble
         driver
         esp_adc
-        esp_event
-        esp_http_server
-        esp_netif
         esp_system
-        esp_wifi
         nvs_flash
-    EMBED_TXTFILES
-        "../web/index.html"
 )

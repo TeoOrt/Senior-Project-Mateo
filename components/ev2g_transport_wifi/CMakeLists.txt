@@ -1,0 +1,17 @@
+idf_component_register(
+    SRCS
+        "src/wifi_ap.c"
+        "src/ws_server.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        ev2g_core
+        ev2g_protocol
+    PRIV_REQUIRES
+        esp_event
+        esp_http_server
+        esp_netif
+        esp_wifi
+    EMBED_TXTFILES
+        "../../web/index.html"
+)

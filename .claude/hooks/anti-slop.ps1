@@ -20,13 +20,27 @@ function Test-Ev2gFile {
     $content = Get-Content -LiteralPath $FilePath -Raw
     $ok = $true
 
-    if ($rel -like 'components/ev2g_core/*') {
-        if ($content -match '#include\s+[<"](esp_|driver/|freertos/|lwip/|hal/)') {
-            [Console]::Error.WriteLine("HAL BOUNDARY VIOLATION in ${rel}: ev2g_core must not include ESP-IDF/FreeRTOS/lwIP headers.")
+    if ($rel -like 'components/ev2g_core/*' -or $rel -like 'components/ev2g_protocol/*') {
+        if ($content -match '#include\s+[<"](esp_|driver/|freertos/|lwip/|hal/|nimble/|host/ble_|ev2g_wifi_transport|ev2g_ble_transport)') {
+            [Console]::Error.WriteLine("LAYER ISOLATION VIOLATION in ${rel}: core/protocol must remain 100% platform- and transport-agnostic.")
             $ok = $false
         }
         if ($content -match '\b(float|double)\b') {
-            [Console]::Error.WriteLine("NUMERIC SAFETY VIOLATION in ${rel}: use integer millivolts (uint32_t) in ev2g_core, not float/double.")
+            [Console]::Error.WriteLine("NUMERIC SAFETY VIOLATION in ${rel}: use integer millivolts (uint32_t) in core/protocol, not float/double.")
+            $ok = $false
+        }
+    }
+
+    if ($rel -like 'components/ev2g_transport_wifi/*') {
+        if ($content -match '#include\s+[<"](ev2g_ble_transport|nimble/|host/ble_|services/gap/|services/gatt/)') {
+            [Console]::Error.WriteLine("TRANSPORT ISOLATION VIOLATION in ${rel}: ev2g_transport_wifi must never include BLE headers.")
+            $ok = $false
+        }
+    }
+
+    if ($rel -like 'components/ev2g_transport_ble/*') {
+        if ($content -match '#include\s+[<"](ev2g_wifi_transport|esp_wifi|esp_http_server|esp_netif)') {
+            [Console]::Error.WriteLine("TRANSPORT ISOLATION VIOLATION in ${rel}: ev2g_transport_ble must never include Wi-Fi/HTTP headers.")
             $ok = $false
         }
     }
@@ -58,7 +72,7 @@ $passed = $true
 
 if ($All) {
     if (Test-Path (Join-Path $repoRoot 'build')) {
-        Write-Output "REPO HYGIENE VIOLATION: build/ directory must not exist in source control."
+        [Console]::Error.WriteLine("REPO HYGIENE VIOLATION: build/ directory must not exist in source control.")
         $passed = $false
     }
     foreach ($dir in @('components', 'main', 'test', 'sim')) {

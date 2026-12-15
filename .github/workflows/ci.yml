@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run anti-slop and HAL boundary checks
+      - name: Run anti-slop and component isolation checks
         run: bash .claude/hooks/anti-slop.sh --all
 
       - name: Build and run host unit tests under ASan + UBSan
@@ -22,14 +22,14 @@ jobs:
         run: |
           mkdir -p test_build
           cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow \
-            -Icomponents/ev2g_core/include -Itest \
+            -Icomponents/ev2g_core/include -Icomponents/ev2g_protocol/include -Itest \
             components/ev2g_core/src/ev2g_battery.c \
             components/ev2g_core/src/ev2g_events.c \
             components/ev2g_core/src/ev2g_telemetry.c \
             components/ev2g_core/src/ev2g_transport.c \
             components/ev2g_core/src/ev2g_relays.c \
-            components/ev2g_core/src/ev2g_http.c \
-            components/ev2g_core/src/ev2g_ble_proto.c \
+            components/ev2g_protocol/src/ev2g_protocol.c \
+            components/ev2g_protocol/src/ev2g_http.c \
             test/fake_hal.c sim/ev2g_sim.c -o test_build/ev2g_sim
 
   esp32-firmware-build:
@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build ESP32 firmware
+      - name: Build ESP32 firmware (Wi-Fi WebSocket + NimBLE BLE)
         run: |
           idf.py set-target esp32
           idf.py build

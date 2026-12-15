@@ -3,9 +3,9 @@
 #include <string.h>
 
 #include "ev2g_battery.h"
-#include "ev2g_ble_proto.h"
 #include "ev2g_events.h"
 #include "ev2g_http.h"
+#include "ev2g_protocol.h"
 #include "ev2g_relays.h"
 #include "ev2g_telemetry.h"
 #include "ev2g_transport.h"
@@ -280,7 +280,7 @@ static void test_transport_lock_wifi_shuts_down_ble(void)
 
     /* BLE commands are now rejected */
     size_t ble_len = 0U;
-    assert(ev2g_ble_handle_command(&ctrl, "HOUSE1", 6U, body, sizeof(body), &ble_len) == EV2G_ERR_TRANSPORT_LOCKED);
+    assert(ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_BLE, "HOUSE1", 6U, body, sizeof(body), &ble_len) == EV2G_ERR_TRANSPORT_LOCKED);
     assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == false);
 }
 
@@ -304,7 +304,7 @@ static void test_transport_lock_ble_shuts_down_wifi_and_runs_commands(void)
     /* First BLE command locks to BLE and powers down Wi-Fi */
     char resp_buf[512];
     size_t resp_len = 0U;
-    assert(ev2g_ble_handle_command(&ctrl, "  house1 \n", 10U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
+    assert(ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_BLE, "  house1 \n", 10U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
     assert(mgr.state == EV2G_TRANSPORT_LOCKED);
     assert(mgr.active == EV2G_TRANSPORT_BLE);
     assert(tr_hw.ble_running == true);
@@ -313,7 +313,8 @@ static void test_transport_lock_ble_shuts_down_wifi_and_runs_commands(void)
     assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == true);
     assert(strstr(resp_buf, "\"active\":\"BLE\"") != NULL);
 
-    /* Subsequent HTTP requests over Wi-Fi are blocked with 403 Forbidden */
+    /* Subsequent WebSocket/HTTP requests over Wi-Fi are blocked */
+    assert(ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_WIFI, "HOUSE2", 6U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_ERR_TRANSPORT_LOCKED);
     ev2g_http_response_t http_resp;
     assert(ev2g_http_handle_route(&ctrl, "POST", "/api/relay/house2", resp_buf, sizeof(resp_buf), &http_resp) == EV2G_OK);
     assert(http_resp.status_code == 403U);
@@ -325,9 +326,70 @@ static void test_transport_lock_ble_shuts_down_wifi_and_runs_commands(void)
         assert(ev2g_controller_poll_telemetry(&ctrl) == EV2G_OK);
     }
     assert(hw.relay_pins[EV2G_RELAY_HOUSE_1] == false);
-    assert(ev2g_ble_handle_command(&ctrl, "HOUSE1", 6U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_ERR_SAFETY_INTERLOCK);
-    assert(ev2g_ble_handle_command(&ctrl, "GRID", 4U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
+    assert(ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_BLE, "HOUSE1", 6U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_ERR_SAFETY_INTERLOCK);
+    assert(ev2g_protocol_handle_message(&ctrl, EV2G_TRANSPORT_BLE, "GRID", 4U, resp_buf, sizeof(resp_buf), &resp_len) == EV2G_OK);
     assert(hw.relay_pins[EV2G_RELAY_GRID_CHARGE] == true);
+}
+
+typedef struct {
+    uint32_t wifi_pushes;
+    uint32_t ble_pushes;
+    char last_frame[512];
+} fake_push_capture_t;
+
+static ev2g_status_t fake_publish_cb(
+    void *ctx,
+    ev2g_transport_id_t transport,
+    const char *frame,
+    size_t len
+)
+{
+    fake_push_capture_t *cap = (fake_push_capture_t *)ctx;
+    if (transport == EV2G_TRANSPORT_WIFI) {
+        cap->wifi_pushes++;
+    } else if (transport == EV2G_TRANSPORT_BLE) {
+        cap->ble_pushes++;
+    }
+    size_t n = (len < sizeof(cap->last_frame) - 1U) ? len : (sizeof(cap->last_frame) - 1U);
+    memcpy(cap->last_frame, frame, n);
+    cap->last_frame[n] = '\0';
+    return EV2G_OK;
+}
+
+static void test_upward_telemetry_stream_targets_locked_transport_only(void)
+{
+    fake_hal_state_t hw;
+    ev2g_hal_t hal;
+    fake_hal_init(&hw, &hal);
+    hw.adc_raw[EV2G_ADC_BATTERY] = 3100U;
+
+    fake_transport_state_t tr_hw;
+    ev2g_transport_hal_t tr_hal;
+    fake_transport_hal_init(&tr_hw, &tr_hal);
+
+    ev2g_controller_t ctrl;
+    ev2g_transport_manager_t mgr;
+    assert(ev2g_controller_init(&ctrl, &hal) == EV2G_OK);
+    assert(ev2g_transport_init(&mgr, &tr_hal, &ctrl.events) == EV2G_OK);
+    ev2g_controller_attach_transport(&ctrl, &mgr);
+
+    fake_push_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    ev2g_push_sink_t sink = { .ctx = &cap, .publish = fake_publish_cb };
+
+    /* While SELECTING, upward telemetry publishes to both */
+    assert(ev2g_protocol_publish_telemetry(&ctrl, &sink, 1U) == EV2G_OK);
+    assert(cap.wifi_pushes == 1U);
+    assert(cap.ble_pushes == 1U);
+    assert(strstr(cap.last_frame, "\"type\":\"telemetry\"") != NULL);
+    assert(strstr(cap.last_frame, "\"seq\":1") != NULL);
+
+    /* Lock to BLE: upward telemetry pushes ONLY to BLE, never Wi-Fi */
+    assert(ev2g_transport_claim(&mgr, EV2G_TRANSPORT_BLE) == EV2G_OK);
+    assert(ev2g_protocol_publish_telemetry(&ctrl, &sink, 2U) == EV2G_OK);
+    assert(cap.wifi_pushes == 1U);
+    assert(cap.ble_pushes == 2U);
+    assert(strstr(cap.last_frame, "\"seq\":2") != NULL);
 }
 
 int main(void)
@@ -341,6 +403,7 @@ int main(void)
     test_http_parser_and_routes();
     test_transport_lock_wifi_shuts_down_ble();
     test_transport_lock_ble_shuts_down_wifi_and_runs_commands();
+    test_upward_telemetry_stream_targets_locked_transport_only();
     printf("All EV2G host tests passed!\n");
     return 0;
 }

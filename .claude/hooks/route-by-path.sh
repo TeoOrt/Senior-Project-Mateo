@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Single central path-to-skill router (PreToolUse hook for Edit|Write).
-# Keeps specialized hardware/web skills out of default context until touched.
+# Keeps specialized Wi-Fi, BLE, protocol, and hardware skills isolated per folder.
 
 payload="$(cat || true)"
 file_path="$(printf '%s' "$payload" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
@@ -22,16 +22,21 @@ require_skill() {
 }
 
 case "$file_path" in
-  *ble_gatt.*|*wifi_ap.*|*ev2g_transport.*|*ev2g_ble_proto.*)
+  *components/ev2g_transport_wifi/*)
+    require_skill "components/ev2g_transport_wifi/.claude/skills/wifi-websocket/SKILL.md"
     require_skill ".claude/skills/transport-protocol/SKILL.md"
     ;;
-esac
-
-case "$file_path" in
+  *components/ev2g_transport_ble/*)
+    require_skill "components/ev2g_transport_ble/.claude/skills/ble-gatt/SKILL.md"
+    require_skill ".claude/skills/transport-protocol/SKILL.md"
+    ;;
+  *components/ev2g_protocol/*|*ev2g_transport.*)
+    require_skill ".claude/skills/transport-protocol/SKILL.md"
+    ;;
   *main/*)
     require_skill ".claude/skills/hardware-hal/SKILL.md"
     ;;
-  *web/*|*ev2g_http.*)
+  *web/*)
     require_skill ".claude/skills/embedded-web/SKILL.md"
     ;;
 esac

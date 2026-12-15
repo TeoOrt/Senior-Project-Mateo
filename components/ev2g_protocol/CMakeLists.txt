@@ -1,0 +1,9 @@
+idf_component_register(
+    SRCS
+        "src/ev2g_protocol.c"
+        "src/ev2g_http.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        ev2g_core
+)
